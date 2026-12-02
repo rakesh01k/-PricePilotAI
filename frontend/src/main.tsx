@@ -9,6 +9,9 @@ type WebResult = {title:string;url:string;site:string;snippet:string;image?:stri
 type ModelOption = {model:string;configured:boolean};
 type ShoppingSource = {provider:string;configured:boolean};
 const SHOPPING_SOURCE_LABELS:Record<string,string>={serper_shopping:'Serper Shopping',serpapi_amazon:'Amazon (SerpApi)',serpapi_flipkart:'Flipkart (SerpApi)',ebay_browse:'eBay Browse',serpapi_google_web:'Google Web (SerpApi)',gemini_web_search:'Gemini Web Search',openai_web_search:'OpenAI Web Search'};
+function isGoogleRedirectHost(host:string):boolean{
+  return /(^|\.)google\.[a-z.]+$/i.test(host)||/(^|\.)googleadservices\.com$/i.test(host);
+}
 function imageSource(value:unknown):string|undefined{
   const candidate=typeof value==='string'?value:
     Array.isArray(value)?value.find(item=>typeof item==='string'):
@@ -24,7 +27,7 @@ function retailerDestination(product:Product):{url:string;label:string}|undefine
   let parsed:URL;
   try{parsed=new URL(product.url);host=parsed.hostname.toLowerCase();}catch{return undefined;}
   if(!['http:','https:'].includes(parsed.protocol))return undefined;
-  if(!/(^|\.)google\.[a-z.]+$/i.test(host)){
+  if(!isGoogleRedirectHost(host)){
     return {url:parsed.href,label:product.source_type==='web_result'?'Visit website':'Visit retailer'};
   }
   // Shopping/ad links sometimes wrap the retailer destination in a URL query
@@ -34,13 +37,14 @@ function retailerDestination(product:Product):{url:string;label:string}|undefine
     if(!candidate)continue;
     try{
       const destination=new URL(candidate);
-      if(['http:','https:'].includes(destination.protocol)&&!/(^|\.)google\.[a-z.]+$/i.test(destination.hostname)){
+      if(['http:','https:'].includes(destination.protocol)&&!isGoogleRedirectHost(destination.hostname)){
         return {url:destination.href,label:product.source_type==='web_result'?'Visit website':'Visit retailer'};
       }
     }catch{/* Not an embedded URL; continue with retailer-specific fallbacks. */}
   }
   const query=encodeURIComponent(product.name);
   const retailer=product.retailer.toLowerCase();
+  if(retailer.includes('fonezone'))return {url:`https://fonezone.com/search?q=${query}`,label:'Search retailer'};
   if(retailer.includes('flipkart')||retailer.includes('shopsy'))return {url:`https://www.flipkart.com/search?q=${query}`,label:'Search retailer'};
   if(retailer.includes('amazon'))return {url:`https://www.amazon.in/s?k=${query}`,label:'Search retailer'};
   if(retailer.includes('myntra'))return {url:`https://www.myntra.com/search?q=${query}`,label:'Search retailer'};
