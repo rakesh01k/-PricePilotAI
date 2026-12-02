@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Search, Upload, Sparkles, Clock3, ShieldCheck, ExternalLink, RefreshCw, ArrowRight, BarChart3, Database, CheckCircle2, Menu } from 'lucide-react';
 import './style.css';
 
-const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API = (import.meta.env.VITE_API_URL || 'https://pricepilot-ai-api.onrender.com').replace(/\/$/, '');
 type Product = {id?:number;name:string;retailer:string;price:number;currency:string;image?:string;url?:string;category?:string;brand?:string;model_number?:string;availability?:string;delivery_days?:number;warranty?:string;source_type:string;rating?:number;review_count?:number;product_id?:string|number;description?:string};
 type WebResult = {title:string;url:string;site:string;snippet:string;image?:string};
 type ModelOption = {model:string;configured:boolean};
