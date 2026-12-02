@@ -1,0 +1,81 @@
+# PricePilot AI
+
+CA4 price comparison and shopping decision application. The project does not seed fictional retailer offers. Product listings must come from user-entered facts or a sourced CSV import. URL import validates public HTTP(S) addresses but does not scrape retailers; a compliant, authorized retailer connector is still needed for automatic discovery.
+
+## Capabilities implemented
+
+- React comparison workspace with search, budget filtering, CSV import, offer details, price history, review signals, deterministic value ranking, and optional AI advisor.
+- FastAPI API with product metadata, price snapshots, deterministic matching, alternatives, review summary, and provider readiness.
+- Optional provider adapters for OpenAI, Anthropic, and Google; JSON validation, bounded retry, token logging, and independent second-provider check.
+- URL safety checks for private/local IP targets and prompt injection framing for review/product data.
+- CA4 evaluation matrix and ByteXL Nimbus preparation notes.
+
+## Run locally
+
+Backend:
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Frontend, in another terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open the Vite URL printed in the terminal. API documentation is at `http://127.0.0.1:8000/docs`.
+
+## Real data and AI setup
+
+Import a CSV with required columns `name,retailer,price`. Optional columns include `url,category,brand,model_number,currency,availability,delivery_days,warranty,specifications,review_text`. Use `.env.example` to configure real credentials; do not commit secrets. Provider calls are disabled unless credentials are present. No provider prices are invented: cost totals stay zero until verified rates are implemented.
+
+### Configure model APIs
+
+Copy `backend/.env.example` to `backend/.env`, add at least one key from the provider's official console, and restart the backend. Supported adapters are OpenAI Chat Completions, Anthropic Messages, and Google Gemini `generateContent`. The provider selector reports whether a key is configured. Never paste API keys into chat or commit the `.env` file.
+
+### Configure an open-weight model with Ollama
+
+Install Ollama and pull a model, for example:
+
+```bash
+ollama pull llama3.2:3b
+```
+
+Set `OLLAMA_ENABLED=true`, optionally set `OLLAMA_BASE_URL=http://127.0.0.1:11434`, and set
+`OLLAMA_MODEL=llama3.2:3b` in `backend/.env`. Restart the backend, then select `ollama`
+from the AI advisor provider list. Ollama runs locally and can operate without provider API
+credentials.
+
+### Cost control cache
+
+Validated AI advisor responses are cached by provider, verification provider, fallback
+setting, normalized query, and supplied product facts. The cache is stored in the configured
+database and expires after `AI_CACHE_TTL_SECONDS` (default: 3600 seconds). Set
+`AI_CACHE_ENABLED=false` to disable reuse.
+
+### Prompt and model-selection policy
+
+The advisor uses the versioned `shopping-advisor/v2` prompt registry, with a system role,
+few-shot examples, trusted/untrusted separation, temperature `0.1`, and top-p `0.9`.
+The provider menu can use explicit provider selection or `auto` mode. Auto mode prefers
+Ollama for routine low-context tasks when enabled, uses hosted providers for larger or
+high-product-count tasks, and otherwise returns a controlled provider failure. The selected
+provider, selection reason, and prompt version are returned by the API and written to audit
+records.
+
+### Configure live shopping search
+
+Add `SERPER_API_KEY` to `backend/.env` to enable live shopping listings through Serper.dev. A single search can return offers from many retailers, such as Amazon.in, Flipkart, Croma, Reliance Digital, Vijay Sales, and Tata Cliq, depending on product availability. Optionally add `SERPAPI_API_KEY` for Amazon.in and Flipkart searches plus Google Web research snippets, and `EBAY_CLIENT_ID` plus `EBAY_CLIENT_SECRET` for eBay Browse results. When configured, Gemini checks live offer relevance without receiving retailer URLs; retailer destinations remain attached to their original offers. Prices and stock should be verified at the retailer.
+
+The frontend shows these shopping APIs as selectable chips. Configured sources are selected by default; searches and AI comparisons use only the selected sources. Unconfigured sources are shown but disabled. If no source is selected, the app shows saved offers without making live shopping API requests. The Google Web (SerpApi) source supplies search-result snippets to the selected AI model for grounded product details; returned details link back to their source pages. Search URLs are kept out of the model prompt.
+
+## Limits before public deployment
+
+This is an academic project, not a production shopping service. Automatic retailer discovery needs an authorized retailer/API connector. The AI budget currently requires a verified provider-rate policy, and multi-model verification compares recommendations without claiming factual truth. Authentication, rate limiting, database migration management, monitoring, and deployment credentials are still required before public exposure. See `DEPLOYMENT.md` and `evaluation/CA4_EVALUATION.md`.

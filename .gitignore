@@ -1,0 +1,17 @@
+# Local credentials and environment
+backend/.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Frontend build and dependencies
+frontend/node_modules/
+frontend/dist/
+
+# Local SQLite databases
+*.db
+*.db-shm
+*.db-wal
