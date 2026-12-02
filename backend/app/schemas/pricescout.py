@@ -40,7 +40,6 @@ class WebResearchInput(BaseModel):
 
 class CompareRequest(BaseModel):
     query: str = Field(min_length=2, max_length=500)
-    user_id: str = Field(default="anonymous", min_length=1, max_length=120)
     selection_mode: Literal["auto", "manual"] = "auto"
     manual_model: Optional[ModelId] = None
     shopping_sources: list[ShoppingSourceId] = Field(
@@ -113,7 +112,6 @@ class OfferRelevanceResponse(BaseModel):
 
 
 class DealSaveRequest(BaseModel):
-    user_id: str = Field(min_length=1, max_length=120)
     offer_id: int = Field(gt=0)
     max_budget: float = Field(gt=0, le=100_000_000)
 

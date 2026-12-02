@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from app.database import Base, engine, SessionLocal
+from app.auth import get_current_user
 from app.models.product import Product, PriceSnapshot, AuditEvent, AIResponseCache
 # Register the versioned PriceScout tables before create_all runs. This keeps
 # the existing PricePilot schema and routes intact.
@@ -40,33 +41,40 @@ from app.services.retailer_search import normalize_shopping_sources, search_reta
 from app.services.url_safety import is_public_http_url
 from app.services.currency import to_inr
 from app.schemas.pricescout import OfferRelevanceResponse
+from app.security import RateLimitMiddleware
 
 Base.metadata.create_all(bind=engine)
 
 
-def migrate_existing_sqlite():
+def migrate_existing_sqlite(database_engine=engine):
     """Add new nullable/defaulted fields to the original products table in place."""
-    if engine.dialect.name != "sqlite":
+    if database_engine.dialect.name != "sqlite":
         return
     additions = {
         "brand": "VARCHAR", "model_number": "VARCHAR", "currency": "VARCHAR(3) NOT NULL DEFAULT 'INR'",
         "availability": "VARCHAR", "delivery_days": "INTEGER", "warranty": "VARCHAR",
         "specifications": "TEXT", "review_text": "TEXT", "source_type": "VARCHAR NOT NULL DEFAULT 'manual'",
-        "created_at": "DATETIME",
+        "owner_id": "VARCHAR", "created_at": "DATETIME",
     }
-    with engine.begin() as conn:
+    with database_engine.begin() as conn:
         existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(products)")}
         for column, declaration in additions.items():
             if column not in existing:
                 conn.exec_driver_sql(f"ALTER TABLE products ADD COLUMN {column} {declaration}")
         conn.exec_driver_sql("UPDATE products SET created_at = CURRENT_TIMESTAMP WHERE created_at IS NULL")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_products_owner_id ON products (owner_id)")
 
 
 migrate_existing_sqlite()
+if engine.dialect.name == "postgresql":
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_id VARCHAR(120)")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_products_owner_id ON products (owner_id)")
 app = FastAPI(title="PricePilot AI API", version="1.0.0",
               description="Product discovery, comparison, price history, deterministic advice, and optional multi-provider AI.")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(","),
                    allow_credentials=True, allow_methods=["GET", "POST"], allow_headers=["Content-Type", "Authorization"])
+app.add_middleware(RateLimitMiddleware)
 
 from app.api.pricescout import router as pricescout_router
 app.include_router(pricescout_router)
@@ -92,13 +100,14 @@ def record_price(db, product, source):
     db.add(PriceSnapshot(product_id=product.id, price=product.price, currency=product.currency, source=source))
 
 
-def is_duplicate(db, payload) -> Optional[Product]:
+def is_duplicate(db, payload, owner_id: str) -> Optional[Product]:
     """Deterministic duplicate rule: same URL, or same normalized name + retailer + model number."""
+    query = db.query(Product).filter(Product.owner_id == owner_id)
     if payload.url:
-        existing = db.query(Product).filter(Product.url == payload.url).first()
+        existing = query.filter(Product.url == payload.url).first()
         if existing:
             return existing
-    query = db.query(Product).filter(func.lower(Product.retailer) == payload.retailer.lower())
+    query = query.filter(func.lower(Product.retailer) == payload.retailer.lower())
     for candidate in query.all():
         if (normalize_name(candidate.name) == normalize_name(payload.name)
                 and (candidate.model_number or "").lower() == (payload.model_number or "").lower()):
@@ -154,8 +163,9 @@ def ai_cache_enabled() -> bool:
     return os.getenv("AI_CACHE_ENABLED", "true").casefold() in ("1", "true", "yes", "on")
 
 
-def ai_cache_key(provider, verify_with, fallback, query, safe_facts) -> str:
+def ai_cache_key(provider, verify_with, fallback, query, safe_facts, owner_id: str) -> str:
     payload = {
+        "owner_id": owner_id,
         "provider": provider,
         "verify_with": verify_with,
         "fallback": fallback,
@@ -266,6 +276,7 @@ async def ai_filter_live_offers(query: str, offers: list, db: Session):
 @app.get("/api/discovery/search")
 async def discovery_search(query: str = Query(min_length=2, max_length=100), limit: int = Query(40, ge=1, le=100),
                            sources: Optional[list[str]] = Query(None),
+                           user_id: str = Depends(get_current_user),
                            db: Session = Depends(get_db)):
     try:
         selected_sources = normalize_shopping_sources(sources)
@@ -292,12 +303,12 @@ async def discovery_search(query: str = Query(min_length=2, max_length=100), lim
 
 
 @app.post("/api/products", response_model=ProductOut)
-def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
-    existing = is_duplicate(db, payload)
+def create_product(payload: ProductCreate, user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    existing = is_duplicate(db, payload, user_id)
     if existing:
         audit(db, "product.create", "rejected_duplicate", details={"name": payload.name, "retailer": payload.retailer, "existing_id": existing.id})
         raise HTTPException(409, f"Duplicate offer: an identical listing already exists (product {existing.id}, {existing.retailer}). No new record was created.")
-    product = Product(**payload.model_dump(), source_type="manual")
+    product = Product(**payload.model_dump(), source_type="manual", owner_id=user_id)
     db.add(product)
     db.flush()
     record_price(db, product, "manual")
@@ -308,8 +319,9 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db)):
 
 
 @app.get("/api/products", response_model=list[ProductOut])
-def list_products(q: Optional[str] = None, limit: int = Query(100, ge=1, le=500), db: Session = Depends(get_db)):
-    query = db.query(Product)
+def list_products(q: Optional[str] = None, limit: int = Query(100, ge=1, le=500),
+                  user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    query = db.query(Product).filter(Product.owner_id == user_id)
     if q:
         query = query.filter(Product.name.ilike(f"%{q[:100]}%"))
     return query.order_by(Product.created_at.desc()).limit(limit).all()
@@ -321,10 +333,12 @@ def _stored_price_sort_key(p):
 
 
 @app.get("/api/compare")
-def compare_products(query: str = Query(min_length=2, max_length=100), db: Session = Depends(get_db)):
+def compare_products(query: str = Query(min_length=2, max_length=100),
+                     user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
     clean_query = " ".join(query.casefold().split())
     terms = query_terms(clean_query)
-    candidates = (db.query(Product).filter(or_(*(Product.name.ilike("%" + term + "%") for term in terms)))
+    candidates = (db.query(Product).filter(Product.owner_id == user_id)
+                  .filter(or_(*(Product.name.ilike("%" + term + "%") for term in terms)))
                   .limit(1000).all()) if terms else []
     products = sorted((p for p in candidates if matches_query(clean_query, p.name)), key=_stored_price_sort_key)
     return {"query": clean_query, "count": len(products), "products": products,
@@ -334,7 +348,8 @@ def compare_products(query: str = Query(min_length=2, max_length=100), db: Sessi
 
 
 @app.post("/api/products/import-csv")
-async def import_csv(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def import_csv(file: UploadFile = File(...), user_id: str = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(400, "Upload a CSV file")
     raw = await file.read(2_000_001)
@@ -364,11 +379,11 @@ async def import_csv(file: UploadFile = File(...), db: Session = Depends(get_db)
             parsed_rows.append((line_no, data))
         created, skipped = [], []
         for line_no, data in parsed_rows:
-            duplicate = is_duplicate(db, data)
+            duplicate = is_duplicate(db, data, user_id)
             if duplicate:
                 skipped.append({"line": line_no, "reason": f"duplicate of existing product {duplicate.id}", "name": data.name, "retailer": data.retailer})
                 continue
-            product = Product(**data.model_dump(), source_type="csv_import")
+            product = Product(**data.model_dump(), source_type="csv_import", owner_id=user_id)
             db.add(product)
             db.flush()
             record_price(db, product, "csv_import")
@@ -389,8 +404,8 @@ async def import_csv(file: UploadFile = File(...), db: Session = Depends(get_db)
 
 
 @app.get("/api/products/{product_id}/history")
-def price_history(product_id: int, db: Session = Depends(get_db)):
-    product = db.get(Product, product_id)
+def price_history(product_id: int, user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    product = db.query(Product).filter_by(id=product_id, owner_id=user_id).first()
     if not product:
         raise HTTPException(404, "Product not found")
     points = db.query(PriceSnapshot).filter_by(product_id=product_id).order_by(PriceSnapshot.observed_at.asc()).all()
@@ -399,8 +414,8 @@ def price_history(product_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/api/products/{product_id}/snapshot")
-def snapshot_price(product_id: int, db: Session = Depends(get_db)):
-    product = db.get(Product, product_id)
+def snapshot_price(product_id: int, user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    product = db.query(Product).filter_by(id=product_id, owner_id=user_id).first()
     if not product:
         raise HTTPException(404, "Product not found")
     record_price(db, product, "manual_refresh")
@@ -409,11 +424,12 @@ def snapshot_price(product_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/matches/{product_id}")
-def matches(product_id: int, threshold: float = Query(0.55, ge=0, le=1), db: Session = Depends(get_db)):
-    target = db.get(Product, product_id)
+def matches(product_id: int, threshold: float = Query(0.55, ge=0, le=1),
+            user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    target = db.query(Product).filter_by(id=product_id, owner_id=user_id).first()
     if not target:
         raise HTTPException(404, "Product not found")
-    candidates = db.query(Product).filter(Product.id != product_id).all()
+    candidates = db.query(Product).filter(Product.owner_id == user_id, Product.id != product_id).all()
     ranked = [{"product": p, "confidence": round(match_confidence(target, p), 3)} for p in candidates]
     return {"product_id": product_id, "method": "deterministic_name_brand_category_model_number", "matches": [
         row for row in sorted(ranked, key=lambda r: r["confidence"], reverse=True) if row["confidence"] >= threshold]}
@@ -421,10 +437,12 @@ def matches(product_id: int, threshold: float = Query(0.55, ge=0, le=1), db: Ses
 
 @app.get("/api/advisor")
 def advisor(query: str = Query(min_length=2, max_length=100), budget: Optional[float] = Query(None, gt=0),
+            user_id: str = Depends(get_current_user),
             db: Session = Depends(get_db)):
     clean_query = " ".join(query.casefold().split())
     terms = query_terms(clean_query)
-    candidates = (db.query(Product).filter(or_(*(Product.name.ilike("%" + term + "%") for term in terms)))
+    candidates = (db.query(Product).filter(Product.owner_id == user_id)
+                  .filter(or_(*(Product.name.ilike("%" + term + "%") for term in terms)))
                   .limit(1000).all()) if terms else []
     products = [p for p in candidates if matches_query(clean_query, p.name)]
     ranked = score_offers(products, budget)
@@ -445,19 +463,20 @@ def advisor(query: str = Query(min_length=2, max_length=100), budget: Optional[f
 
 
 @app.get("/api/reviews/{product_id}")
-def review_intelligence(product_id: int, db: Session = Depends(get_db)):
-    product = db.get(Product, product_id)
+def review_intelligence(product_id: int, user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    product = db.query(Product).filter_by(id=product_id, owner_id=user_id).first()
     if not product:
         raise HTTPException(404, "Product not found")
     return {"product_id": product_id, **summarize_reviews(product.review_text or "")}
 
 
 @app.get("/api/alternatives/{product_id}")
-def alternatives(product_id: int, budget: Optional[float] = Query(None, gt=0), db: Session = Depends(get_db)):
-    target = db.get(Product, product_id)
+def alternatives(product_id: int, budget: Optional[float] = Query(None, gt=0),
+                 user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    target = db.query(Product).filter_by(id=product_id, owner_id=user_id).first()
     if not target:
         raise HTTPException(404, "Product not found")
-    q = db.query(Product).filter(Product.id != product_id)
+    q = db.query(Product).filter(Product.owner_id == user_id, Product.id != product_id)
     if target.category:
         q = q.filter(Product.category == target.category)
     if budget:
@@ -468,18 +487,21 @@ def alternatives(product_id: int, budget: Optional[float] = Query(None, gt=0), d
 
 
 @app.get("/api/products/contradictions")
-def contradictions(db: Session = Depends(get_db)):
-    return {"method": "deterministic_group_by_name_model", "conflicts": detect_contradictions(db.query(Product).all())}
+def contradictions(user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
+    products = db.query(Product).filter(Product.owner_id == user_id).all()
+    return {"method": "deterministic_group_by_name_model", "conflicts": detect_contradictions(products)}
 
 
 @app.post("/api/advisor/ai")
 async def ai_advisor(query: str = Query(min_length=2, max_length=100), provider: str = Query("auto"),
                      verify_with: Optional[str] = None, fallback: bool = Query(True),
+                     user_id: str = Depends(get_current_user),
                      db: Session = Depends(get_db)):
     check_ai_budget(db)
     clean_query = " ".join(query.casefold().split())
     terms = query_terms(clean_query)
-    candidates = (db.query(Product).filter(or_(*(Product.name.ilike("%" + term + "%") for term in terms)))
+    candidates = (db.query(Product).filter(Product.owner_id == user_id)
+                  .filter(or_(*(Product.name.ilike("%" + term + "%") for term in terms)))
                   .order_by(Product.price.asc()).limit(1000).all()) if terms else []
     products = [p for p in candidates if matches_query(clean_query, p.name)][:25]
     if not products:
@@ -490,7 +512,7 @@ async def ai_advisor(query: str = Query(min_length=2, max_length=100), provider:
                    "reviews_untrusted": (p.review_text or "")[:1500]} for p in products]
     estimated_input_tokens = estimate_tokens(json.dumps(safe_facts))
     provider, selection_reason = select_provider(provider, estimated_input_tokens, len(safe_facts))
-    cache_key = ai_cache_key(provider, verify_with, fallback, clean_query, safe_facts)
+    cache_key = ai_cache_key(provider, verify_with, fallback, clean_query, safe_facts, user_id)
     if ai_cache_enabled():
         cached_response = get_ai_cache(db, cache_key)
         if cached_response is not None:
@@ -600,7 +622,8 @@ def _slug_query(url: str) -> str:
 
 
 @app.post("/api/discovery/from-url")
-async def discovery_from_url(payload: dict, db: Session = Depends(get_db)):
+async def discovery_from_url(payload: dict, user_id: str = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
     url = payload.get("url", "")
     if not isinstance(url, str) or len(url) > 2048 or not is_public_http_url(url):
         raise HTTPException(400, "URL must use public HTTP(S); private, local, and reserved addresses are blocked")
@@ -643,7 +666,7 @@ async def discovery_from_url(payload: dict, db: Session = Depends(get_db)):
 
 
 @app.post("/api/products/import-url")
-def import_url(payload: dict, db: Session = Depends(get_db)):
+def import_url(payload: dict, user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
     url = payload.get("url", "")
     if not isinstance(url, str) or len(url) > 2048 or not is_public_http_url(url):
         raise HTTPException(400, "URL must use public HTTP(S); private, local, and reserved addresses are blocked")

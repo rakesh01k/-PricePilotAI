@@ -6,6 +6,7 @@ CA4 price comparison and shopping decision application. The project does not see
 
 - React comparison workspace with search, budget filtering, CSV import, offer details, price history, review signals, deterministic value ranking, and optional AI advisor.
 - FastAPI API with product metadata, price snapshots, deterministic matching, alternatives, review summary, and provider readiness.
+- Supabase email/password sign-in with API-side access-token verification and per-account saved-product ownership.
 - Optional provider adapters for OpenAI, Anthropic, and Google; JSON validation, bounded retry, token logging, and independent second-provider check.
 - URL safety checks for private/local IP targets and prompt injection framing for review/product data.
 - CA4 evaluation matrix and ByteXL Nimbus preparation notes.
@@ -30,7 +31,7 @@ npm install
 npm run dev
 ```
 
-Open the Vite URL printed in the terminal. API documentation is at `http://127.0.0.1:8000/docs`.
+For local API-only development, set `AUTH_REQUIRED=false` in `backend/.env`. To use the signed-in frontend, copy `frontend/.env.example` to `frontend/.env.local`, configure the Supabase project URL and public anon key, and leave backend auth enabled. Open the Vite URL printed in the terminal. API documentation is at `http://127.0.0.1:8000/docs`.
 
 ## Real data and AI setup
 
@@ -80,6 +81,8 @@ When configured, Gemini can also assess live offer relevance without receiving r
 
 The frontend shows these live search sources as selectable options. Configured sources are selected by default; searches and AI comparisons use only the selected sources. Unconfigured sources are shown but disabled. If no source is selected, the app shows saved offers without making live search requests. The Google Web (SerpApi) source supplies search-result snippets to the selected AI model for grounded product details; returned details link back to their source pages. Search-result URLs are kept out of the comparison-model prompt. For URL searches, the submitted product page is sent to Gemini URL Context after common ad-tracking parameters are removed.
 
-## Limits before public deployment
+## Deployment
 
-This is an academic project, not a production shopping service. Automatic retailer discovery needs an authorized retailer/API connector. The AI budget currently requires a verified provider-rate policy, and multi-model verification compares recommendations without claiming factual truth. Authentication, rate limiting, database migration management, monitoring, and deployment credentials are still required before public exposure. See `DEPLOYMENT.md` and `evaluation/CA4_EVALUATION.md`.
+Vercel + Render + Supabase setup instructions and deployment configuration are in [DEPLOYMENT.md](./DEPLOYMENT.md). Use production Supabase/PostgreSQL and keep `AUTH_REQUIRED=true` for public hosting.
+
+This is an academic project, not a production shopping service. Automatic retailer discovery needs an authorized retailer/API connector. The AI budget and provider quotas require ongoing monitoring, and multi-model verification compares recommendations without claiming factual truth. See `evaluation/CA4_EVALUATION.md`.

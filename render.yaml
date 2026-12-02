@@ -8,7 +8,19 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: AUTH_REQUIRED
+        value: "true"
+      - key: SUPABASE_URL
+        sync: false
       - key: DATABASE_URL
-        value: sqlite:///./pricepilot.db
+        sync: false
       - key: CORS_ORIGINS
         sync: false
+      - key: ADMIN_API_TOKEN
+        sync: false
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "120"
+      - key: SEARCH_RATE_LIMIT_PER_MINUTE
+        value: "20"

@@ -1,9 +1,15 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Search, Upload, Sparkles, Clock3, ShieldCheck, ExternalLink, RefreshCw, ArrowRight, BarChart3, Database, CheckCircle2, Menu } from 'lucide-react';
+import { createClient } from '@supabase/supabase-js';
 import './style.css';
 
 const API = (import.meta.env.VITE_API_URL || 'https://pricepilot-ai-api.onrender.com').replace(/\/$/, '');
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+const supabase = SUPABASE_URL && SUPABASE_ANON_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+  : null;
 type Product = {id?:number;name:string;retailer:string;price:number;currency:string;image?:string;url?:string;category?:string;brand?:string;model_number?:string;availability?:string;delivery_days?:number;warranty?:string;source_type:string;rating?:number;review_count?:number;product_id?:string|number;description?:string};
 type WebResult = {title:string;url:string;site:string;snippet:string;image?:string};
 type ModelOption = {model:string;configured:boolean};
@@ -73,6 +79,15 @@ function googleShoppingUrl(product:Product):string|undefined{
   search.searchParams.set('q',product.name);
   return search.href;
 }
+async function apiFetch(input:RequestInfo|URL, init:RequestInit={}):Promise<Response>{
+  const headers=new Headers(init.headers);
+  if(supabase){
+    const {data,error}=await supabase.auth.getSession();
+    if(error)throw error;
+    if(data.session?.access_token)headers.set('Authorization',`Bearer ${data.session.access_token}`);
+  }
+  return fetch(input,{...init,headers});
+}
 function App() {
   const [showLanding,setShowLanding]=React.useState(true);
   const [query,setQuery]=React.useState(''); const [budget,setBudget]=React.useState('');
@@ -89,8 +104,51 @@ function App() {
   const [selectedModel,setSelectedModel]=React.useState('auto');
   const [aiComparison,setAiComparison]=React.useState<any>(null);
   const [conflicts,setConflicts]=React.useState<any[]>([]);
+  const [authUser,setAuthUser]=React.useState<{email?:string}|null>(null);
+  const [authReady,setAuthReady]=React.useState(false);
+  const [authMode,setAuthMode]=React.useState<'sign_in'|'sign_up'>('sign_in');
+  const [authEmail,setAuthEmail]=React.useState('');
+  const [authPassword,setAuthPassword]=React.useState('');
+  const [authBusy,setAuthBusy]=React.useState(false);
+  const [authMessage,setAuthMessage]=React.useState('');
   const quickSearches=['wireless headphones','air fryer','laptop','running shoes'];
+  React.useEffect(()=>{
+    if(!supabase){setAuthReady(true);return;}
+    let active=true;
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>{
+      if(active){setAuthUser(session?.user??null);setAuthReady(true);}
+    });
+    void supabase.auth.getSession().then(({data,error})=>{
+      if(!active)return;
+      if(error)setAuthMessage(error.message);
+      setAuthUser(data.session?.user??null);
+      setAuthReady(true);
+    });
+    return ()=>{active=false;subscription.unsubscribe();};
+  },[]);
   React.useEffect(()=>{Promise.all([fetch(API+'/api/health'),fetch(API+'/api/providers')]).then(async([health,providerResponse])=>{if(!health.ok||!providerResponse.ok)throw Error('API unavailable');const data=await providerResponse.json();setModelOptions(data.pricescout_models||[]);const sources=data.shopping_search?.sources||[];setShoppingSources(sources);setSelectedShoppingSources(sources.map((source:ShoppingSource)=>source.provider));setApiState('connected');}).catch(()=>setApiState('offline'));},[]);
+  async function submitAuth(event:React.FormEvent){
+    event.preventDefault();
+    if(!supabase){setAuthMessage('Sign-in is not configured. Set the Supabase URL and public anon key in the frontend deployment settings.');return;}
+    setAuthBusy(true);setAuthMessage('');
+    try{
+      if(authMode==='sign_up'){
+        const {data,error}=await supabase.auth.signUp({email:authEmail,password:authPassword});
+        if(error)throw error;
+        if(!data.session)setAuthMessage('Account created. Check your email to confirm it, then sign in.');
+      }else{
+        const {error}=await supabase.auth.signInWithPassword({email:authEmail,password:authPassword});
+        if(error)throw error;
+      }
+    }catch(error){
+      setAuthMessage(error instanceof Error?error.message:'Authentication failed.');
+    }finally{setAuthBusy(false);}
+  }
+  async function signOut(){
+    if(!supabase)return;
+    const {error}=await supabase.auth.signOut();
+    if(error)setMessage(`Sign out failed: ${error.message}`);
+  }
   function toggleShoppingSource(provider:string){
     if(!shoppingSources.some(source=>source.provider===provider&&source.configured))return;
     const next=selectedShoppingSources.includes(provider)
@@ -120,10 +178,10 @@ function App() {
       const livePromise=selectedShoppingSources.length===0
         ?Promise.resolve({configured:false,offers:[],web_results:[],sources:[],similar:[],message:'No live search sources selected.'})
         :isUrl
-          ?fetch(`${API}/api/discovery/from-url`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:clean,sources:selectedShoppingSources})}).then(responseJson)
-          :(()=>{const params=new URLSearchParams({query:clean,limit:'100'});selectedShoppingSources.forEach(source=>params.append('sources',source));return fetch(`${API}/api/discovery/search?${params}`).then(responseJson);})();
+          ?apiFetch(`${API}/api/discovery/from-url`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:clean,sources:selectedShoppingSources})}).then(responseJson)
+          :(()=>{const params=new URLSearchParams({query:clean,limit:'100'});selectedShoppingSources.forEach(source=>params.append('sources',source));return apiFetch(`${API}/api/discovery/search?${params}`).then(responseJson);})();
       const [savedResult,live]=await Promise.all([
-        isUrl?Promise.resolve({products:[]}):fetch(`${API}/api/compare?query=${encodeURIComponent(clean)}`).then(responseJson),
+        isUrl?Promise.resolve({products:[]}):apiFetch(`${API}/api/compare?query=${encodeURIComponent(clean)}`).then(responseJson),
         livePromise
       ]);
       const saved=savedResult.products||[], liveOffers=live.configured?(live.offers||[]):[], webListings=(live.web_results||[]).map((item:WebResult)=>({name:item.title,retailer:item.site,price:0,currency:'INR',url:item.url,image:item.image,description:item.snippet,source_type:'web_result'} as Product)), offers=[...saved,...liveOffers,...webListings];
@@ -135,7 +193,7 @@ function App() {
             web_research:live.web_results||[]};
           if(selectedModel!=='auto')request.manual_model=selectedModel;
           if(budget)request.question=`Prefer offers at or below INR ${budget}.`;
-          const comparison=await responseJson(await fetch(`${API}/api/v1/compare`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}));
+          const comparison=await responseJson(await apiFetch(`${API}/api/v1/compare`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)}));
           const offer=(comparison.offers||[]).find((item:any)=>item.offer_id===comparison.recommended_offer_id);
           setAiComparison({status:comparison.status,model:comparison.chosen_model||(selectedModel==='auto'?'Automatic':selectedModel),recommendation:comparison.rationale,offer,details:comparison.product_details||[],researchSources:comparison.research_sources||[],error:comparison.message||comparison.clarification_question});
         }catch(error:any){setAiComparison({error:error.message||'AI offer comparison failed.'});}
@@ -154,8 +212,8 @@ function App() {
           :live.message||'No matching offers were returned. Try a more specific product name or import a sourced retailer CSV.')+failureNote+searchNote);
       if(!isUrl){
         const [advisorResult,conflictResult]=await Promise.allSettled([
-          fetch(`${API}/api/advisor?query=${encodeURIComponent(clean)}${budget?`&budget=${encodeURIComponent(budget)}`:''}`).then(responseJson),
-          fetch(`${API}/api/products/contradictions`).then(responseJson)
+          apiFetch(`${API}/api/advisor?query=${encodeURIComponent(clean)}${budget?`&budget=${encodeURIComponent(budget)}`:''}`).then(responseJson),
+          apiFetch(`${API}/api/products/contradictions`).then(responseJson)
         ]);
         if(advisorResult.status==='fulfilled')setRankings(advisorResult.value.ranked||[]);
         if(conflictResult.status==='fulfilled')setConflicts(conflictResult.value.conflicts||[]);
@@ -163,9 +221,9 @@ function App() {
     }catch(e:any){setMessage(e.message||'Could not connect to the API. Check that the backend is running and try again.');}
     finally{setLoading(false);}
   }
-  async function details(p:Product){if(!p.id)return;setSelected(p);try{const [h,r]=await Promise.all([fetch(`${API}/api/products/${p.id}/history`).then(responseJson),fetch(`${API}/api/reviews/${p.id}`).then(responseJson)]);setHistory(h.snapshots||[]);setReviews(r);}catch(e:any){setMessage(e.message||'Could not load offer details.');}}
-  async function upload(file?:File){if(!file)return;const fd=new FormData();fd.append('file',file);setLoading(true);try{const d=await responseJson(await fetch(API+'/api/products/import-csv',{method:'POST',body:fd}));setMessage(`${d.created} sourced row(s) imported.${d.rejected?.length?` ${d.rejected.length} row(s) skipped (missing/invalid fields — no values assumed).`:''}${d.skipped_duplicates?.length?` ${d.skipped_duplicates.length} duplicate row(s) skipped.`:''}${d.clarification?` ${d.clarification}`:''} Search to compare them.`);}catch(e:any){setMessage(e.message||'CSV import failed.');}finally{setLoading(false);}}
-  async function refreshHistory(){if(!selected)return;try{await responseJson(await fetch(`${API}/api/products/${selected.id}/snapshot`,{method:'POST'}));await details(selected);}catch(e:any){setMessage(e.message||'Could not record price history.');}}
+  async function details(p:Product){if(!p.id)return;setSelected(p);try{const [h,r]=await Promise.all([apiFetch(`${API}/api/products/${p.id}/history`).then(responseJson),apiFetch(`${API}/api/reviews/${p.id}`).then(responseJson)]);setHistory(h.snapshots||[]);setReviews(r);}catch(e:any){setMessage(e.message||'Could not load offer details.');}}
+  async function upload(file?:File){if(!file)return;const fd=new FormData();fd.append('file',file);setLoading(true);try{const d=await responseJson(await apiFetch(API+'/api/products/import-csv',{method:'POST',body:fd}));setMessage(`${d.created} sourced row(s) imported.${d.rejected?.length?` ${d.rejected.length} row(s) skipped (missing/invalid fields — no values assumed).`:''}${d.skipped_duplicates?.length?` ${d.skipped_duplicates.length} duplicate row(s) skipped.`:''}${d.clarification?` ${d.clarification}`:''} Search to compare them.`);}catch(e:any){setMessage(e.message||'CSV import failed.');}finally{setLoading(false);}}
+  async function refreshHistory(){if(!selected)return;try{await responseJson(await apiFetch(`${API}/api/products/${selected.id}/snapshot`,{method:'POST'}));await details(selected);}catch(e:any){setMessage(e.message||'Could not record price history.');}}
   const format=(p:Product)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:p.currency||'INR',maximumFractionDigits:0}).format(p.price);
   const score=(id:number)=>rankings.find(r=>r.product_id===id);   const displayedProducts=[...products].sort((a,b)=>{if(sortOrder==='relevance')return Number(a.source_type==='web_result')-Number(b.source_type==='web_result');const ca=(a.currency||'INR').toUpperCase(),cb=(b.currency||'INR').toUpperCase();if(ca!==cb)return ca<cb?-1:1;return sortOrder==='price-low'?(a.price||Infinity)-(b.price||Infinity):(b.price||-Infinity)-(a.price||-Infinity);});
   const groupKey=(p:Product)=>p.source_type==='web_result'?'web:'+p.url:p.product_id!=null?'id:'+p.product_id:p.name.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
@@ -204,7 +262,7 @@ function App() {
           <div className="landing-trust">
             <span><CheckCircle2 size={15}/> Verified sources</span>
             <span><CheckCircle2 size={15}/> AI recommendations</span>
-            <span><CheckCircle2 size={15}/> No sign-up needed</span>
+            <span><CheckCircle2 size={15}/> Private accounts</span>
           </div>
         </div>
 
@@ -252,8 +310,23 @@ function App() {
       </section>
     </main>;
   }
+  if(!authReady)return <main className="app"><header><a className="brand" href="#"><span className="mark">P</span><span>PricePilot<em>AI</em></span></a></header><section className="auth-panel"><p>Checking your secure session…</p></section></main>;
+  if(!authUser)return <main className="app">
+    <header><a className="brand" href="#"><span className="mark">P</span><span>PricePilot<em>AI</em></span></a><span className="secure"><ShieldCheck size={15}/> Private product workspace</span></header>
+    <section className="auth-panel"><div className="eyebrow">PRIVATE PRODUCT WORKSPACE</div><h1>{authMode==='sign_up'?'Create your account':'Sign in to PricePilot'}</h1>
+      <p>Your saved products and price history are private to your account.</p>
+      <form className="auth-form" onSubmit={submitAuth}>
+        <label>Email<input type="email" autoComplete="email" required value={authEmail} onChange={event=>setAuthEmail(event.target.value)} /></label>
+        <label>Password<input type="password" autoComplete={authMode==='sign_up'?'new-password':'current-password'} minLength={8} required value={authPassword} onChange={event=>setAuthPassword(event.target.value)} /></label>
+        <button type="submit" disabled={authBusy||!supabase}>{authBusy?'Please wait…':authMode==='sign_up'?'Create account':'Sign in'}</button>
+      </form>
+      {authMessage&&<p className="auth-message" role="status">{authMessage}</p>}
+      {!supabase&&<p className="auth-message" role="alert">Sign-in is not configured for this deployment. Set the Supabase project URL and public anon key.</p>}
+      <button className="auth-switch" onClick={()=>{setAuthMode(authMode==='sign_in'?'sign_up':'sign_in');setAuthMessage('');}}>{authMode==='sign_up'?'Already have an account? Sign in':'New here? Create an account'}</button>
+    </section>
+  </main>;
   return <main className="app">
-    <header><a className="brand" href="#"><span className="mark">P</span><span>PricePilot<em>AI</em></span></a><div className="header-right"><span className={`live ${apiState}`}><i/>{apiState==='connected'?'API connected':apiState==='offline'?'API unavailable':'Checking API…'}</span><span className="secure"><ShieldCheck size={15}/> Evidence-led shopping</span></div></header>
+    <header><a className="brand" href="#"><span className="mark">P</span><span>PricePilot<em>AI</em></span></a><div className="header-right"><span className={`live ${apiState}`}><i/>{apiState==='connected'?'API connected':apiState==='offline'?'API unavailable':'Checking API…'}</span><span className="secure"><ShieldCheck size={15}/> Evidence-led shopping · {authUser.email}</span><button className="sign-out" onClick={()=>void signOut()}>Sign out</button></div></header>
     <section className="hero">
       <div className="eyebrow">PRICE INTELLIGENCE · CA4 PROJECT</div>
       <h1>A clearer way to<br/><span>choose what to buy.</span></h1>

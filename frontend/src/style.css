@@ -130,3 +130,15 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 .shopping-sources summary:focus-visible{outline:3px solid #6876e94a;outline-offset:-3px}
 @media(max-width:600px){.shopping-sources{margin-top:12px}.shopping-sources summary{padding:10px 11px}.shopping-sources .integration-status{padding:0 10px 10px}}
 .offer-links{display:flex;min-width:0;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.auth-panel{max-width:480px;margin:70px auto;padding:34px;border:1px solid #e2e7f0;border-radius:18px;background:#fff;box-shadow:0 12px 32px #2533560b}
+.auth-panel h1{margin:8px 0;font:800 28px Manrope;letter-spacing:-.7px;color:#252c40}
+.auth-panel>p{color:#737d93;font-size:12px;line-height:1.6}
+.auth-form{display:grid;gap:14px;margin-top:22px}
+.auth-form label{display:grid;gap:6px;color:#737c91;font-size:11px;font-weight:700}
+.auth-form input{width:100%;padding:11px;border:1px solid #dfe4f0;border-radius:8px;font:13px 'DM Sans';color:#242b3d}
+.auth-form button,.sign-out{border:0;border-radius:8px;background:#5363df;color:#fff;padding:11px 14px;font:700 12px 'DM Sans';cursor:pointer}
+.auth-form button:disabled{opacity:.6;cursor:not-allowed}
+.auth-switch{margin-top:14px;border:0;background:none;color:#4e5ee4;font:600 11px 'DM Sans';cursor:pointer}
+.auth-message{padding:10px;border-radius:8px;background:#fff6e8;color:#8a5a14;font-size:11px}
+.header-right .sign-out{padding:8px 11px}
+@media(max-width:600px){.auth-panel{margin:35px auto;padding:24px}.header-right .secure{display:none}.header-right .sign-out{font-size:10px;padding:7px 9px}}
