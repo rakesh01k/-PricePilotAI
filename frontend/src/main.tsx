@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Search, Upload, Sparkles, Clock3, ShieldCheck, ExternalLink, RefreshCw } from 'lucide-react';
+import { Search, Upload, Sparkles, Clock3, ShieldCheck, ExternalLink, RefreshCw, ArrowRight, BarChart3, Database, CheckCircle2, Menu } from 'lucide-react';
 import './style.css';
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
@@ -74,6 +74,7 @@ function googleShoppingUrl(product:Product):string|undefined{
   return search.href;
 }
 function App() {
+  const [showLanding,setShowLanding]=React.useState(true);
   const [query,setQuery]=React.useState(''); const [budget,setBudget]=React.useState('');
   const [products,setProducts]=React.useState<Product[]>([]); const [rankings,setRankings]=React.useState<any[]>([]); const [similar,setSimilar]=React.useState<any[]>([]);
   const [sourceStatus,setSourceStatus]=React.useState<any[]>([]);   const [sortOrder,setSortOrder]=React.useState<'relevance'|'price-low'|'price-high'>('price-low');
@@ -171,6 +172,86 @@ function App() {
   const groups=new Map<string,Product[]>(); for(const p of products){const k=groupKey(p); if(!groups.has(k))groups.set(k,[]); groups.get(k)!.push(p);}
   const lowest=new Set<string>(); let bestGroup:{best:Product;count:number}|null=null;
   for(const list of groups.values()){const sorted=[...list].sort((a,b)=>a.price-b.price); if(list.length>1)lowest.add(sorted[0].url??sorted[0].name+sorted[0].retailer); if(!bestGroup||list.length>bestGroup.count)bestGroup={best:sorted[0],count:list.length};}
+  function enterApp(term?:string){
+    if(term)setQuery(term);
+    setShowLanding(false);
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+  if(showLanding){
+    return <main className="landing-page">
+      <nav className="landing-nav" aria-label="Primary navigation">
+        <a className="landing-brand" href="#" onClick={e=>{e.preventDefault();setShowLanding(true);}}>
+          <span className="landing-mark">P</span>
+          <span>PricePilot <b>AI</b></span>
+        </a>
+        <div className="landing-links">
+          <a href="#features">Features</a>
+          <a href="#how-it-works">How it works</a>
+          <button className="nav-login" onClick={()=>enterApp()}>Open app</button>
+        </div>
+        <button className="landing-menu" aria-label="Open app" onClick={()=>enterApp()}><Menu size={20}/></button>
+      </nav>
+
+      <section className="landing-hero">
+        <div className="landing-copy">
+          <div className="landing-eyebrow"><span><Sparkles size={13}/></span> AI-powered price intelligence</div>
+          <h1>Shop smarter.<br/><em>Pay less.</em></h1>
+          <p>Compare live retailer offers, sourced feeds, and AI insights in one place. Make your next purchase with confidence, not guesswork.</p>
+          <div className="landing-actions">
+            <button className="primary-cta" onClick={()=>enterApp()}>Start comparing <ArrowRight size={17}/></button>
+            <a className="secondary-cta" href="#how-it-works">See how it works</a>
+          </div>
+          <div className="landing-trust">
+            <span><CheckCircle2 size={15}/> Verified sources</span>
+            <span><CheckCircle2 size={15}/> AI recommendations</span>
+            <span><CheckCircle2 size={15}/> No sign-up needed</span>
+          </div>
+        </div>
+
+        <div className="landing-visual" aria-label="Price comparison preview">
+          <div className="visual-glow"/>
+          <div className="comparison-window">
+            <div className="window-top">
+              <div className="window-dots"><i/><i/><i/></div>
+              <div className="window-search"><Search size={14}/> wireless headphones</div>
+            </div>
+            <div className="window-content">
+              <div className="window-heading"><div><small>Best match</small><strong>Price comparison</strong></div><span>4 offers</span></div>
+              <div className="product-preview">
+                <div className="preview-image"><div className="headphones"><i/><i/><b/></div></div>
+                <div className="preview-details">
+                  <small>Premium wireless</small>
+                  <h3>Studio ANC Headphones</h3>
+                  <div className="preview-meta"><span>★ 4.8</span><span>Free delivery</span></div>
+                </div>
+                <div className="preview-price"><small>Best price</small><strong>₹7,499</strong><span>Save ₹1,200</span></div>
+              </div>
+              <div className="seller-preview"><span><i className="seller-a">A</i><b>Amazon</b></span><strong>₹7,499 <em>Best</em></strong></div>
+              <div className="seller-preview"><span><i className="seller-f">F</i><b>Flipkart</b></span><strong>₹7,899</strong></div>
+              <div className="seller-preview"><span><i className="seller-c">C</i><b>Croma</b></span><strong>₹8,299</strong></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="landing-proof" id="features">
+        <div><strong>Live</strong><span>Retailer coverage</span></div>
+        <i/>
+        <div><strong>AI</strong><span>Smart recommendations</span></div>
+        <i/>
+        <div><strong>1 view</strong><span>All offers compared</span></div>
+      </section>
+
+      <section className="landing-features" id="how-it-works">
+        <div className="feature-heading"><div className="landing-eyebrow">Built for better decisions</div><h2>Everything you need to buy confidently</h2></div>
+        <div className="feature-grid">
+          <article><span className="feature-icon"><Search size={20}/></span><h3>Search across sources</h3><p>Find products from connected retailers, web listings, and your own sourced feeds.</p></article>
+          <article><span className="feature-icon"><BarChart3 size={20}/></span><h3>Compare with clarity</h3><p>See prices, delivery, ratings, warranties, and seller details in a consistent view.</p></article>
+          <article><span className="feature-icon"><Database size={20}/></span><h3>Keep the evidence</h3><p>Track stored prices and transparent AI reasoning instead of relying on guesswork.</p></article>
+        </div>
+      </section>
+    </main>;
+  }
   return <main className="app">
     <header><a className="brand" href="#"><span className="mark">P</span><span>PricePilot<em>AI</em></span></a><div className="header-right"><span className={`live ${apiState}`}><i/>{apiState==='connected'?'API connected':apiState==='offline'?'API unavailable':'Checking API…'}</span><span className="secure"><ShieldCheck size={15}/> Evidence-led shopping</span></div></header>
     <section className="hero">
