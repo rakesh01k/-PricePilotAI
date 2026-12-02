@@ -2,7 +2,7 @@ import asyncio
 
 import httpx
 
-from app.services import ebay, gemini_search, marketplaces, shopping
+from app.services import ebay, gemini_search, marketplaces, openai_search, shopping
 
 
 SUPPORTED_SHOPPING_SOURCES = (
@@ -12,6 +12,7 @@ SUPPORTED_SHOPPING_SOURCES = (
     "ebay_browse",
     "serpapi_google_web",
     "gemini_web_search",
+    "openai_web_search",
 )
 
 
@@ -36,6 +37,7 @@ async def search_retailers(query: str, limit: int, selected_sources=None, produc
         "gemini_web_search": lambda query, limit: gemini_search.search(
             query, min(limit, 10), product_url=product_url,
         ),
+        "openai_web_search": lambda query, limit: openai_search.search(query, min(limit, 10)),
     }
     configured_by_name = {
         "serper_shopping": shopping.configured(),
@@ -44,6 +46,7 @@ async def search_retailers(query: str, limit: int, selected_sources=None, produc
         "ebay_browse": ebay.configured(),
         "serpapi_google_web": marketplaces.configured(),
         "gemini_web_search": gemini_search.configured(),
+        "openai_web_search": openai_search.configured(),
     }
     results = await asyncio.gather(
         *(providers[source](query, limit) for source in selected),

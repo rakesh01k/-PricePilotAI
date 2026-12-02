@@ -1,6 +1,47 @@
 import asyncio
 
 from app.services import gemini_search
+from app.services import openai_search
+
+
+def test_openai_search_request_uses_cited_web_search(monkeypatch):
+    monkeypatch.setenv("OPENAI_SEARCH_MODEL", "test-web-search-model")
+
+    body = openai_search._request_body("Apple iPhone 16")
+
+    assert body["model"] == "test-web-search-model"
+    assert body["tools"] == [{"type": "web_search"}]
+    assert "Apple iPhone 16" in body["input"]
+
+
+def test_openai_search_extracts_cited_retailer_pages(monkeypatch):
+    monkeypatch.setattr(openai_search, "is_public_http_url", lambda url: url.startswith("https://"))
+    text = "Current iPhone 16 offers at the retailer."
+    payload = {
+        "output": [{
+            "type": "message",
+            "content": [{
+                "type": "output_text",
+                "text": text,
+                "annotations": [{
+                    "type": "url_citation",
+                    "url": "https://shop.example/iphone-16",
+                    "title": "iPhone 16 offer",
+                    "start_index": 0,
+                    "end_index": len(text),
+                }],
+            }],
+        }],
+    }
+
+    results = openai_search._web_results(payload, 10)
+
+    assert results == [{
+        "title": "iPhone 16 offer",
+        "site": "shop.example",
+        "url": "https://shop.example/iphone-16",
+        "snippet": text,
+    }]
 
 
 def test_gemini_search_request_uses_grounding_and_url_context(monkeypatch):

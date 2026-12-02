@@ -1,11 +1,13 @@
 import os
 import tempfile
+from types import SimpleNamespace
 
 db_file = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 db_file.close()
 os.environ["DATABASE_URL"] = "sqlite:///" + db_file.name
 
 from fastapi.testclient import TestClient
+import app.main as main_module
 from app.main import app, _slug_query
 from app.database import SessionLocal
 from app.models.pricescout import Comparison, MerchantOffer
@@ -19,6 +21,47 @@ def test_empty_search_and_providers():
     assert client.get("/api/health").json()["status"] == "healthy"
     assert len(client.get("/api/providers").json()["providers"]) >= 3
     assert client.get("/api/compare", params={"query": "Gadget"}).json()["count"] == 0
+
+
+def test_live_search_preserves_matched_offers_when_ai_flags_them(monkeypatch):
+    offers = [
+        {"retailer": "Amazon.in", "name": "Acme Phone X", "price": 100},
+        {"retailer": "Flipkart", "name": "Acme Phone X", "price": 101},
+        {"retailer": "Croma", "name": "Acme Phone X", "price": 102},
+    ]
+
+    async def fake_search(query, limit, selected_sources):
+        return ([{"provider": "serper_shopping", "configured": True, "count": 3}], offers, [])
+
+    async def fake_invoke_json(*args, **kwargs):
+        return SimpleNamespace(
+            data=SimpleNamespace(offers=[
+                SimpleNamespace(offer_id=1, relevant=True),
+                SimpleNamespace(offer_id=2, relevant=False),
+                SimpleNamespace(offer_id=3, relevant=False),
+            ]),
+            provider="gemini",
+            model="gemini-3.5-flash-lite",
+            prompt_tokens=1,
+            completion_tokens=1,
+            estimated_cost_usd=0.0001,
+        )
+
+    monkeypatch.setattr(main_module, "search_retailers", fake_search)
+    monkeypatch.setattr(main_module.llm_gateway, "provider_is_configured", lambda model: True)
+    monkeypatch.setattr(main_module.llm_gateway, "invoke_json", fake_invoke_json)
+
+    response = client.get(
+        "/api/discovery/search",
+        params={"query": "Acme Phone X", "sources": "serper_shopping"},
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["count"] == 3
+    assert {offer["retailer"] for offer in result["offers"]} == {"Amazon.in", "Flipkart", "Croma"}
+    assert result["search_ai"]["retained_offers"] == 3
+    assert result["search_ai"]["ai_rejected_offers"] == 2
 
 
 def test_product_history_advisor_and_reviews():

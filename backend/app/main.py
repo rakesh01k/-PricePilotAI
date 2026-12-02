@@ -35,6 +35,7 @@ from app.services import ebay
 from app.services import gemini_search
 from app.services import marketplaces
 from app.services import llm_gateway
+from app.services import openai_search
 from app.services.retailer_search import normalize_shopping_sources, search_retailers
 from app.services.url_safety import is_public_http_url
 from app.services.currency import to_inr
@@ -211,6 +212,7 @@ def providers():
                 {"provider": "ebay_browse", "configured": ebay.configured()},
                 {"provider": "serpapi_google_web", "configured": marketplaces.configured()},
                 {"provider": "gemini_web_search", "configured": gemini_search.configured()},
+                {"provider": "openai_web_search", "configured": openai_search.configured()},
             ]},
             "note": "Providers marked configured require valid API credentials."}
 
@@ -242,11 +244,7 @@ async def ai_filter_live_offers(query: str, offers: list, db: Session):
         expected_ids = {row["offer_id"] for row in rows}
         if set(decisions) != expected_ids:
             raise ValueError("AI relevance response omitted or changed offer IDs")
-        filtered = [offer for index, offer in enumerate(offers, start=1) if decisions[index]]
-        # Fail open if the model rejects every listing; preserve the deterministic
-        # matcher results rather than turning a live search into an empty result.
-        if not filtered:
-            filtered = offers
+        ai_rejected_offers = sum(not relevant for relevant in decisions.values())
         usage = {"input_tokens": result.prompt_tokens, "output_tokens": result.completion_tokens,
                  "cost_usd": result.estimated_cost_usd}
         db.add(BudgetLedger(comparison_id=None, provider=result.provider, model=result.model,
@@ -254,9 +252,11 @@ async def ai_filter_live_offers(query: str, offers: list, db: Session):
                             estimated_cost_usd=result.estimated_cost_usd))
         audit(db, "shopping.ai_relevance", "success", provider=result.provider,
               model=result.model, usage=usage,
-              details={"input_offers": len(offers), "retained_offers": len(filtered)})
-        return filtered, {"provider": result.provider, "model": result.model,
-                          "input_offers": len(offers), "retained_offers": len(filtered)}
+              details={"input_offers": len(offers), "retained_offers": len(offers),
+                       "ai_rejected_offers": ai_rejected_offers})
+        return offers, {"provider": result.provider, "model": result.model,
+                        "input_offers": len(offers), "retained_offers": len(offers),
+                        "ai_rejected_offers": ai_rejected_offers}
     except Exception as exc:
         audit(db, "shopping.ai_relevance", "fallback", provider="gemini",
               model=model_id, details={"reason": str(exc)[:200], "input_offers": len(offers)})

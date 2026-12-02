@@ -18,6 +18,7 @@ ShoppingSourceId = Literal[
     "ebay_browse",
     "serpapi_google_web",
     "gemini_web_search",
+    "openai_web_search",
 ]
 
 
@@ -50,8 +51,9 @@ class CompareRequest(BaseModel):
             "ebay_browse",
             "serpapi_google_web",
             "gemini_web_search",
+            "openai_web_search",
         ],
-        max_length=6,
+        max_length=7,
     )
     search_offers: Optional[list[SearchOfferInput]] = Field(default=None, max_length=100)
     web_research: Optional[list[WebResearchInput]] = Field(default=None, max_length=10)

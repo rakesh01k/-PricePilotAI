@@ -42,6 +42,7 @@ def test_retailer_search_calls_only_selected_sources(monkeypatch):
         ("ebay_browse", retailer_search.ebay, "search"),
         ("serpapi_google_web", retailer_search.marketplaces, "search_web"),
         ("gemini_web_search", retailer_search.gemini_search, "search"),
+        ("openai_web_search", retailer_search.openai_search, "search"),
     ):
         monkeypatch.setattr(module, name, fake_search(provider))
 
