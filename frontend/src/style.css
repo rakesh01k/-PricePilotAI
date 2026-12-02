@@ -87,3 +87,4 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{ou
 .shopping-sources:not([open]){box-shadow:0 2px 7px #28396406}
 .shopping-sources summary:focus-visible{outline:3px solid #6876e94a;outline-offset:-3px}
 @media(max-width:600px){.shopping-sources{margin-top:12px}.shopping-sources summary{padding:10px 11px}.shopping-sources .integration-status{padding:0 10px 10px}}
+.offer-links{display:flex;min-width:0;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
