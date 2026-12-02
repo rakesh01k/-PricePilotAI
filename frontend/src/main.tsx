@@ -89,7 +89,7 @@ function App() {
   const [aiComparison,setAiComparison]=React.useState<any>(null);
   const [conflicts,setConflicts]=React.useState<any[]>([]);
   const quickSearches=['wireless headphones','air fryer','laptop','running shoes'];
-  React.useEffect(()=>{Promise.all([fetch(API+'/api/health'),fetch(API+'/api/providers')]).then(async([health,providerResponse])=>{if(!health.ok||!providerResponse.ok)throw Error('API unavailable');const data=await providerResponse.json();setModelOptions(data.pricescout_models||[]);const sources=data.shopping_search?.sources||[];setShoppingSources(sources);setSelectedShoppingSources(sources.filter((source:ShoppingSource)=>source.configured).map((source:ShoppingSource)=>source.provider));setApiState('connected');}).catch(()=>setApiState('offline'));},[]);
+  React.useEffect(()=>{Promise.all([fetch(API+'/api/health'),fetch(API+'/api/providers')]).then(async([health,providerResponse])=>{if(!health.ok||!providerResponse.ok)throw Error('API unavailable');const data=await providerResponse.json();setModelOptions(data.pricescout_models||[]);const sources=data.shopping_search?.sources||[];setShoppingSources(sources);setSelectedShoppingSources(sources.map((source:ShoppingSource)=>source.provider));setApiState('connected');}).catch(()=>setApiState('offline'));},[]);
   function toggleShoppingSource(provider:string){
     if(!shoppingSources.some(source=>source.provider===provider&&source.configured))return;
     const next=selectedShoppingSources.includes(provider)
@@ -140,6 +140,8 @@ function App() {
         }catch(error:any){setAiComparison({error:error.message||'AI offer comparison failed.'});}
       }
       const sourceNotice=(live.sources||[]).map((source:any)=>source.message).find((value:string)=>value&&value.includes('Google corrected the spelling'));
+      const failedSources=(live.sources||[]).filter((source:any)=>source.error||(!source.configured&&source.message)).map((source:any)=>SHOPPING_SOURCE_LABELS[source.provider]||source.provider);
+      const failureNote=failedSources.length?` Failed/unavailable sources: ${failedSources.join(', ')}. Showing working sources only.`:'';
       const noLiveSource=!live.configured&&!isUrl;
       setMessage((selectedShoppingSources.length===0
         ?`${saved.length} saved offer(s). No live search sources selected; showing saved offers only.`
@@ -148,7 +150,7 @@ function App() {
         :webListings.length?`No priced retailer offers matched. ${webListings.length} website listing(s) are included below without a verified price.`
         :noLiveSource
           ?'No offers are available yet. Add a shopping API key or GOOGLE_API_KEY / GEMINI_API_KEY to backend/.env to enable live product research.'
-          :live.message||'No matching offers were returned. Try a more specific product name or import a sourced retailer CSV.')+searchNote);
+          :live.message||'No matching offers were returned. Try a more specific product name or import a sourced retailer CSV.')+failureNote+searchNote);
       if(!isUrl){
         const [advisorResult,conflictResult]=await Promise.allSettled([
           fetch(`${API}/api/advisor?query=${encodeURIComponent(clean)}${budget?`&budget=${encodeURIComponent(budget)}`:''}`).then(responseJson),

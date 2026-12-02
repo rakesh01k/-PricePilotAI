@@ -28,6 +28,13 @@ def test_query_intent_words_do_not_prevent_a_match():
     assert matches_query("best iPhone 14 price in India", "Apple iPhone 14 128GB")
 
 
+def test_macbook_spelling_variants_match_macbook_listings():
+    assert normalize_search_query("mac book") == "macbook"
+    assert matches_query("mac book", "Apple MacBook Air M2 13 inch")
+    assert matches_query("MacBook", "Apple MacBook Pro 14 M3")
+    assert not matches_query("mac book", "Samsung Galaxy Book4")
+
+
 def test_brand_and_model_matching_ignores_case():
     assert matches_query("IPHONE 14", "Apple iPhone 14 128GB")
     assert matches_query("iPhOnE 14", "APPLE IPHONE 14 128GB")

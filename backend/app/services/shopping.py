@@ -80,13 +80,14 @@ def normalize_search_query(query):
         r"\1",
         " ".join(_remove_equivalent_imperial_weight(query).split()),
     )
+    normalized = re.sub(r"\bmac\s*[- ]?book\b", "macbook", normalized, flags=re.IGNORECASE)
     for misspelling, correction in QUERY_CORRECTIONS.items():
         normalized = re.sub(rf"\b{misspelling}\b", correction, normalized, flags=re.IGNORECASE)
     return normalized
 
 
 def matches_query(query, title):
-    normalized_query = _remove_equivalent_imperial_weight(query)
+    normalized_query = normalize_search_query(query)
     query_tokens = [QUERY_CORRECTIONS.get(SYNONYMS.get(token, token), SYNONYMS.get(token, token))
                     for token in query_terms(normalized_query)]
     title_sequence = [SYNONYMS.get(_stem(token), _stem(token)) for token in query_terms(title)]
@@ -121,7 +122,7 @@ def matches_query(query, title):
         return False
     requested_variants = set(query_tokens) & MODEL_VARIANTS
     returned_variants = title_tokens & MODEL_VARIANTS
-    if returned_variants - requested_variants:
+    if requested_variants and (returned_variants - requested_variants):
         return False
     descriptive_terms = [token for token in query_tokens if token not in identifiers]
     if identifiers and descriptive_terms and not any(term_matches(token) for token in descriptive_terms):
