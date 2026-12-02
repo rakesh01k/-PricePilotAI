@@ -580,10 +580,20 @@ def budget(x_admin_token: Optional[str] = Header(None), db: Session = Depends(ge
 
 def _slug_query(url: str) -> str:
     """Derive a searchable product name from a product-page URL path (no scraping)."""
-    path = unquote(urlparse(url).path)
+    parsed = urlparse(url)
+    path = unquote(parsed.path)
     parts = [p for p in path.split("/") if p and p.lower() not in {"dp"} and not re.fullmatch(r"[A-Z0-9]{10}", p)]
     words = re.sub(r"\.(html?|aspx?|php)$", "", " ".join(parts))
     words = re.sub(r"[-_+]+", " ", words)
+    host = (parsed.hostname or "").casefold()
+    if host == "nutrabay.com" or host.endswith(".nutrabay.com"):
+        # This Nutrabay SEO slug includes "100", which is absent from listing titles.
+        words = re.sub(
+            r"\bpure 100 soy protein isolate\b",
+            "pure soy protein isolate",
+            words,
+            flags=re.IGNORECASE,
+        )
     return re.sub(r"\s+", " ", words).strip()[:100]
 
 

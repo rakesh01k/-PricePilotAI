@@ -6,9 +6,10 @@ db_file.close()
 os.environ["DATABASE_URL"] = "sqlite:///" + db_file.name
 
 from fastapi.testclient import TestClient
-from app.main import app
+from app.main import app, _slug_query
 from app.database import SessionLocal
 from app.models.pricescout import Comparison, MerchantOffer
+from app.services.shopping import matches_query
 from app.services.url_safety import is_public_http_url
 
 client = TestClient(app)
@@ -58,6 +59,17 @@ def test_url_safety_rejects_private_targets():
     assert not is_public_http_url("http://127.0.0.1/admin")
     assert not is_public_http_url("http://localhost/admin")
     assert not is_public_http_url("ftp://example.com/file")
+
+
+def test_nutrabay_product_url_matches_listing_title_without_slug_only_100():
+    url = ("https://nutrabay.com/product/nutrabay-pure-100-soy-protein-isolate/"
+           "?pId=4186049&vId=1886437&pa_weight=1+kg+%282.2+lb%29&pa_flavour=Unflavoured"
+           "&utm_source=facebook")
+    query = _slug_query(url)
+
+    assert query == "product nutrabay pure soy protein isolate"
+    assert matches_query(query, "Nutrabay Pure Soy Protein Isolate - 1 kg (2.2 lb), Unflavoured")
+    assert "100" in _slug_query("https://example.com/product/pure-100-soy-protein-isolate")
 
 
 def test_redirect_rejects_non_public_stored_url():
