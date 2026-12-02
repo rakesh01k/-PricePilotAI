@@ -30,7 +30,7 @@ def test_retailer_search_calls_only_selected_sources(monkeypatch):
     calls = []
 
     def fake_search(provider):
-        async def run(search_query, search_limit):
+        async def run(search_query, search_limit, **kwargs):
             calls.append(provider)
             return {"provider": provider, "configured": True, "offers": [], "count": 0}
         return run
@@ -41,6 +41,7 @@ def test_retailer_search_calls_only_selected_sources(monkeypatch):
         ("serpapi_flipkart", retailer_search.marketplaces, "search_flipkart"),
         ("ebay_browse", retailer_search.ebay, "search"),
         ("serpapi_google_web", retailer_search.marketplaces, "search_web"),
+        ("gemini_web_search", retailer_search.gemini_search, "search"),
     ):
         monkeypatch.setattr(module, name, fake_search(provider))
 
@@ -52,6 +53,39 @@ def test_retailer_search_calls_only_selected_sources(monkeypatch):
     assert [source["provider"] for source in sources] == calls
     assert offers == []
     assert web_results == []
+
+
+def test_gemini_search_receives_product_url_as_context(monkeypatch):
+    calls = []
+
+    async def fake_search(query, limit, product_url=None):
+        calls.append((query, limit, product_url))
+        return {
+            "provider": "gemini_web_search",
+            "configured": True,
+            "offers": [],
+            "results": [{"title": "Product page", "site": "Example", "url": "https://example.com/item",
+                         "snippet": "Current product details"}],
+            "count": 1,
+        }
+
+    monkeypatch.setattr(retailer_search.gemini_search, "search", fake_search)
+
+    sources, offers, web_results = run_async(retailer_search.search_retailers(
+        "Nutrabay Pure Soy Protein Isolate",
+        100,
+        ["gemini_web_search"],
+        product_url="https://nutrabay.com/product/nutrabay-pure-soy-protein-isolate/",
+    ))
+
+    assert calls == [(
+        "Nutrabay Pure Soy Protein Isolate",
+        10,
+        "https://nutrabay.com/product/nutrabay-pure-soy-protein-isolate/",
+    )]
+    assert sources[0]["provider"] == "gemini_web_search"
+    assert offers == []
+    assert web_results[0]["url"] == "https://example.com/item"
 
 
 def test_retailer_source_selection_rejects_unknown_provider():

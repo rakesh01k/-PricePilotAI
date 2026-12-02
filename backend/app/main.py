@@ -32,6 +32,7 @@ from app.services.prompts import PROMPT_VERSION
 from app.services import shopping
 from app.services.shopping import matches_query, query_terms
 from app.services import ebay
+from app.services import gemini_search
 from app.services import marketplaces
 from app.services import llm_gateway
 from app.services.retailer_search import normalize_shopping_sources, search_retailers
@@ -209,6 +210,7 @@ def providers():
                 {"provider": "serpapi_flipkart", "configured": marketplaces.configured()},
                 {"provider": "ebay_browse", "configured": ebay.configured()},
                 {"provider": "serpapi_google_web", "configured": marketplaces.configured()},
+                {"provider": "gemini_web_search", "configured": gemini_search.configured()},
             ]},
             "note": "Providers marked configured require valid API credentials."}
 
@@ -609,7 +611,9 @@ async def discovery_from_url(payload: dict, db: Session = Depends(get_db)):
         selected_sources = normalize_shopping_sources(payload.get("sources"))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    source_status, offers, web_results = await search_retailers(query, 100, selected_sources)
+    source_status, offers, web_results = await search_retailers(
+        query, 100, selected_sources, product_url=url,
+    )
     for source in source_status:
         audit(db, "shopping.search", "failed" if source.get("error") else
               ("success" if source.get("configured") else "unconfigured"), provider=source["provider"],

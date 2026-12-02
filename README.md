@@ -72,9 +72,13 @@ records.
 
 ### Configure live shopping search
 
-Add `SERPER_API_KEY` to `backend/.env` to enable live shopping listings through Serper.dev. A single search can return offers from many retailers, such as Amazon.in, Flipkart, Croma, Reliance Digital, Vijay Sales, and Tata Cliq, depending on product availability. Optionally add `SERPAPI_API_KEY` for Amazon.in and Flipkart searches plus Google Web research snippets, and `EBAY_CLIENT_ID` plus `EBAY_CLIENT_SECRET` for eBay Browse results. When configured, Gemini checks live offer relevance without receiving retailer URLs; retailer destinations remain attached to their original offers. Prices and stock should be verified at the retailer.
+Add `SERPER_API_KEY` to `backend/.env` to enable live shopping listings through Serper.dev. A single search can return offers from many retailers, such as Amazon.in, Flipkart, Croma, Reliance Digital, Vijay Sales, and Tata Cliq, depending on product availability. Optionally add `SERPAPI_API_KEY` for Amazon.in and Flipkart searches plus Google Web research snippets, and `EBAY_CLIENT_ID` plus `EBAY_CLIENT_SECRET` for eBay Browse results.
 
-The frontend shows these shopping APIs as selectable chips. Configured sources are selected by default; searches and AI comparisons use only the selected sources. Unconfigured sources are shown but disabled. If no source is selected, the app shows saved offers without making live shopping API requests. The Google Web (SerpApi) source supplies search-result snippets to the selected AI model for grounded product details; returned details link back to their source pages. Search URLs are kept out of the model prompt.
+For AI-powered web research, configure `GOOGLE_API_KEY` or `GEMINI_API_KEY` and select Gemini Web Search. Gemini uses Google Search grounding to return cited pages; URL searches also use URL Context to inspect the submitted public product page. These cited pages are shown without a price. Only shopping-provider offers supply comparison prices, so AI-generated prices are never treated as retailer quotes. Set `GEMINI_SEARCH_MODEL` if your API account uses a different supported grounding model.
+
+When configured, Gemini can also check live offer relevance without receiving retailer URLs; retailer destinations remain attached to their original offers. Prices and stock should be verified at the retailer.
+
+The frontend shows these live search sources as selectable options. Configured sources are selected by default; searches and AI comparisons use only the selected sources. Unconfigured sources are shown but disabled. If no source is selected, the app shows saved offers without making live search requests. The Google Web (SerpApi) source supplies search-result snippets to the selected AI model for grounded product details; returned details link back to their source pages. Search-result URLs are kept out of the comparison-model prompt. For URL searches, the submitted product page is sent to Gemini URL Context after common ad-tracking parameters are removed.
 
 ## Limits before public deployment
 

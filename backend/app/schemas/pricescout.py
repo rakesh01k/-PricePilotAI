@@ -17,6 +17,7 @@ ShoppingSourceId = Literal[
     "serpapi_flipkart",
     "ebay_browse",
     "serpapi_google_web",
+    "gemini_web_search",
 ]
 
 
@@ -42,8 +43,15 @@ class CompareRequest(BaseModel):
     selection_mode: Literal["auto", "manual"] = "auto"
     manual_model: Optional[ModelId] = None
     shopping_sources: list[ShoppingSourceId] = Field(
-        default_factory=lambda: ["serper_shopping", "serpapi_amazon", "serpapi_flipkart", "ebay_browse", "serpapi_google_web"],
-        max_length=5,
+        default_factory=lambda: [
+            "serper_shopping",
+            "serpapi_amazon",
+            "serpapi_flipkart",
+            "ebay_browse",
+            "serpapi_google_web",
+            "gemini_web_search",
+        ],
+        max_length=6,
     )
     search_offers: Optional[list[SearchOfferInput]] = Field(default=None, max_length=100)
     web_research: Optional[list[WebResearchInput]] = Field(default=None, max_length=10)

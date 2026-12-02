@@ -1,6 +1,6 @@
 import asyncio
 
-from app.services import ebay, marketplaces, shopping
+from app.services import ebay, gemini_search, marketplaces, shopping
 
 
 SUPPORTED_SHOPPING_SOURCES = (
@@ -9,6 +9,7 @@ SUPPORTED_SHOPPING_SOURCES = (
     "serpapi_flipkart",
     "ebay_browse",
     "serpapi_google_web",
+    "gemini_web_search",
 )
 
 
@@ -22,7 +23,7 @@ def normalize_shopping_sources(sources=None):
     return list(dict.fromkeys(sources))
 
 
-async def search_retailers(query: str, limit: int, selected_sources=None):
+async def search_retailers(query: str, limit: int, selected_sources=None, product_url=None):
     selected = normalize_shopping_sources(selected_sources)
     providers = {
         "serper_shopping": shopping.search,
@@ -30,6 +31,9 @@ async def search_retailers(query: str, limit: int, selected_sources=None):
         "serpapi_flipkart": marketplaces.search_flipkart,
         "ebay_browse": ebay.search,
         "serpapi_google_web": lambda query, limit: marketplaces.search_web(query, min(limit, 10)),
+        "gemini_web_search": lambda query, limit: gemini_search.search(
+            query, min(limit, 10), product_url=product_url,
+        ),
     }
     configured_by_name = {
         "serper_shopping": shopping.configured(),
@@ -37,6 +41,7 @@ async def search_retailers(query: str, limit: int, selected_sources=None):
         "serpapi_flipkart": marketplaces.configured(),
         "ebay_browse": ebay.configured(),
         "serpapi_google_web": marketplaces.configured(),
+        "gemini_web_search": gemini_search.configured(),
     }
     results = await asyncio.gather(
         *(providers[source](query, limit) for source in selected),
