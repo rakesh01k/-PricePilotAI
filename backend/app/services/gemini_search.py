@@ -128,13 +128,20 @@ async def search(query: str, limit: int = 10, product_url: Optional[str] = None)
             response.raise_for_status()
             payload = response.json()
     except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status == 429:
+            error = "Gemini web search was rate-limited or over quota (HTTP 429); check Google AI usage and quota."
+        elif status in {401, 403}:
+            error = f"Gemini web search rejected the API key or access (HTTP {status})."
+        else:
+            error = f"Gemini web search returned HTTP {status}."
         return {
             "provider": "gemini_web_search",
             "configured": True,
             "offers": [],
             "results": [],
             "count": 0,
-            "error": f"Gemini web search returned HTTP {exc.response.status_code}.",
+            "error": error,
         }
     except (httpx.HTTPError, ValueError):
         return {

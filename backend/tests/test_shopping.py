@@ -1,5 +1,5 @@
 from app.services.marketplaces import _offer
-from app.services.shopping import matches_query
+from app.services.shopping import matches_query, normalize_search_query
 from app.services.ebay import _normalize
 
 
@@ -39,6 +39,15 @@ def test_search_handles_other_product_types_and_natural_language():
     assert matches_query("wireless headphones with noise cancellation", "Sony wireless noise cancelling headphones")
     assert matches_query("orange juice", "Tropicana Orange Juice 1 L")
     assert matches_query("running shoes for women", "Nike Women's Running Shoe")
+
+
+def test_equivalent_metric_and_imperial_weight_matches_listing_without_conversion():
+    query = "Nutrabay Pure Soy Protein Isolate - 1 kg (2.2 lb), Unflavoured"
+
+    assert matches_query(query, "Nutrabay Pure Soy Protein Isolate 1kg Unflavoured")
+    assert matches_query(query, "Nutrabay Pure Soy Protein Isolate 1 kg Unflavoured")
+    assert not matches_query(query, "Nutrabay Pure Soy Protein Isolate 2kg Unflavoured")
+    assert normalize_search_query(query) == "Nutrabay Pure Soy Protein Isolate - 1 kg, Unflavoured"
 
 
 def test_ebay_listing_normalizes_actual_marketplace_currency():

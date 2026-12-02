@@ -1,5 +1,7 @@
 import asyncio
 
+import httpx
+
 from app.services import ebay, gemini_search, marketplaces, shopping
 
 
@@ -50,11 +52,26 @@ async def search_retailers(query: str, limit: int, selected_sources=None, produc
     sources, offers, web_results, offer_positions, seen_web = [], [], [], {}, set()
     for result, provider in zip(results, selected):
         if isinstance(result, Exception):
+            if isinstance(result, httpx.HTTPStatusError):
+                status = result.response.status_code
+                if status == 429:
+                    error = f"HTTP 429 from {provider}; rate limit or quota exceeded."
+                elif status in {401, 403}:
+                    error = f"HTTP {status} from {provider}; check API credentials and access."
+                else:
+                    error = f"HTTP {status} from {provider}."
+            elif isinstance(result, httpx.TimeoutException):
+                error = f"{provider} search timed out."
+            elif isinstance(result, httpx.TransportError):
+                error = f"{provider} network request failed."
+            else:
+                error = "Source search failed. Check credentials, access, and quota."
             sources.append({"provider": provider, "configured": configured_by_name[provider],
-                            "error": "Source search failed. Check credentials, access, and quota."})
+                            "error": error})
             continue
         sources.append({"provider": result["provider"], "configured": result["configured"],
                         "count": result.get("count", 0), "message": result.get("message"),
+                        "rejected_irrelevant_count": result.get("rejected_irrelevant_count"),
                         "error": result.get("error"), "suggested_query": result.get("suggested_query")})
         for offer in result.get("offers", []):
             url = offer.get("url")

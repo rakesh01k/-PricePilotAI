@@ -1,4 +1,5 @@
 """Live retailer shopping search through Serper.dev."""
+import math
 import os
 import re
 from difflib import SequenceMatcher
@@ -34,10 +35,13 @@ def _stem(token):
 
 # Tokens are stemmed/synonym-normalized before comparison, so normalize the generic set too.
 GENERIC_WORDS = {SYNONYMS.get(_stem(w), _stem(w)) for w in GENERIC_WORDS}
+WEIGHT_UNIT_GRAMS = {"kg": 1000, "g": 1, "lb": 453.59237, "lbs": 453.59237, "oz": 28.349523125}
+MEASUREMENT_UNITS = r"(?:kg|g|lb|lbs|oz|ml|l|cm|mm|gb|tb|mb)"
 
 
 def query_terms(query):
-    raw = re.findall(r"[a-z0-9]+", query.casefold())
+    compact = re.sub(rf"(?<=\d)\s+(?={MEASUREMENT_UNITS}\b)", "", query.casefold())
+    raw = re.findall(r"\d+(?:\.\d+)?[a-z]+|\d+(?:\.\d+)?|[a-z]+", compact)
     terms = []
     skip_budget_value = False
     for token in raw:
@@ -53,17 +57,40 @@ def query_terms(query):
     return list(dict.fromkeys(terms))
 
 
+def _remove_equivalent_imperial_weight(query):
+    metric_text = re.sub(r"\([^)]*\)", " ", query)
+    metric = re.search(r"(?<!\w)(\d+(?:\.\d+)?)\s*(kg|g)\b", metric_text, flags=re.IGNORECASE)
+    if not metric:
+        return query
+    metric_grams = float(metric.group(1)) * WEIGHT_UNIT_GRAMS[metric.group(2).casefold()]
+
+    def remove_conversion(match):
+        imperial = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(lb|lbs|oz)\s*", match.group(1), flags=re.IGNORECASE)
+        if not imperial:
+            return match.group(0)
+        imperial_grams = float(imperial.group(1)) * WEIGHT_UNIT_GRAMS[imperial.group(2).casefold()]
+        return " " if math.isclose(metric_grams, imperial_grams, rel_tol=0.03) else match.group(0)
+
+    return re.sub(r"\(([^()]*)\)", remove_conversion, query)
+
+
 def normalize_search_query(query):
-    normalized = " ".join(query.split())
+    normalized = re.sub(
+        r"\s+([,.;])",
+        r"\1",
+        " ".join(_remove_equivalent_imperial_weight(query).split()),
+    )
     for misspelling, correction in QUERY_CORRECTIONS.items():
         normalized = re.sub(rf"\b{misspelling}\b", correction, normalized, flags=re.IGNORECASE)
     return normalized
 
 
 def matches_query(query, title):
+    normalized_query = _remove_equivalent_imperial_weight(query)
     query_tokens = [QUERY_CORRECTIONS.get(SYNONYMS.get(token, token), SYNONYMS.get(token, token))
-                    for token in query_terms(query)]
-    title_tokens = {SYNONYMS.get(_stem(token), _stem(token)) for token in re.findall(r"[a-z0-9]+", title.casefold())}
+                    for token in query_terms(normalized_query)]
+    title_sequence = [SYNONYMS.get(_stem(token), _stem(token)) for token in query_terms(title)]
+    title_tokens = set(title_sequence)
     if not query_tokens:
         return False
     # Keep product families distinct even when a brand or broad modifier overlaps.
@@ -105,7 +132,6 @@ def matches_query(query, title):
     # A consecutive brand/model phrase (e.g. "varion ii") in the title is a strong signal even
     # when natural-language filler words (audience, use case) are absent from shopping titles.
     # Phrases made only of generic words ("tennis sneaker") do not count.
-    title_sequence = [SYNONYMS.get(_stem(t), _stem(t)) for t in re.findall(r"[a-z0-9]+", title.casefold())]
     title_bigrams = {tuple(title_sequence[i:i + 2]) for i in range(len(title_sequence) - 1)}
     query_bigrams = {tuple(query_tokens[i:i + 2]) for i in range(len(query_tokens) - 1)}
     strong_phrase_match = any(
