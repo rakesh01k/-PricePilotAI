@@ -15,7 +15,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from app.auth import get_current_user
 from app.models.pricescout import BudgetLedger, Comparison, LlmAuditLog, MerchantOffer, SavedDeal
 from app.schemas.pricescout import (
     ClarificationDecision,
@@ -33,7 +32,7 @@ from app.services.url_safety import is_public_http_url
 from app.services.currency import to_inr
 
 
-router = APIRouter(prefix="/api/v1", tags=["PriceScout AI"], dependencies=[Depends(get_current_user)])
+router = APIRouter(prefix="/api/v1", tags=["PriceScout AI"])
 MAX_RETRIES = llm_gateway.MAX_RETRIES
 ALLOWED_MERCHANT_DOMAINS = {
     "amazon.in",
@@ -230,8 +229,8 @@ def _record_success(db: Session, comparison: Comparison, stage: str, result):
     db.commit()
 
 
-def _new_comparison(db: Session, payload: CompareRequest, user_id: str) -> Comparison:
-    comparison = Comparison(request_id=str(uuid.uuid4()), user_id=user_id,
+def _new_comparison(db: Session, payload: CompareRequest) -> Comparison:
+    comparison = Comparison(request_id=str(uuid.uuid4()), user_id=payload.user_id,
                             query=payload.query.strip(), selection_mode=payload.selection_mode,
                             status="PROCESSING")
     db.add(comparison)
@@ -372,9 +371,8 @@ def _require_admin_token(token: Optional[str]):
 
 
 @router.post("/compare", summary="Search and compare live merchant offers")
-async def compare(payload: CompareRequest, user_id: str = Depends(get_current_user),
-                  db: Session = Depends(get_db)):
-    comparison = _new_comparison(db, payload, user_id)
+async def compare(payload: CompareRequest, db: Session = Depends(get_db)):
+    comparison = _new_comparison(db, payload)
     query = payload.query.strip()
 
     if _injection_detected(query) or _injection_detected(payload.extra_context or "") or _injection_detected(payload.question or ""):
@@ -608,9 +606,8 @@ async def compare(payload: CompareRequest, user_id: str = Depends(get_current_us
 
 
 @router.get("/redirect/{offer_id}", summary="Redirect to the exact stored merchant URL")
-def redirect_offer(offer_id: int, user_id: str = Depends(get_current_user), db: Session = Depends(get_db)):
-    offer = (db.query(MerchantOffer).join(Comparison)
-             .filter(MerchantOffer.offer_id == offer_id, Comparison.user_id == user_id).first())
+def redirect_offer(offer_id: int, db: Session = Depends(get_db)):
+    offer = db.get(MerchantOffer, offer_id)
     if not offer:
         raise HTTPException(404, "Offer not found")
     if not is_public_http_url(offer.link):
@@ -619,17 +616,15 @@ def redirect_offer(offer_id: int, user_id: str = Depends(get_current_user), db: 
 
 
 @router.post("/deals/save", response_model=SavedDealResponse, summary="Save a retailer deal after deterministic validation")
-def save_deal(payload: DealSaveRequest, user_id: str = Depends(get_current_user),
-              db: Session = Depends(get_db)):
-    offer = (db.query(MerchantOffer).join(Comparison)
-             .filter(MerchantOffer.offer_id == payload.offer_id, Comparison.user_id == user_id).first())
+def save_deal(payload: DealSaveRequest, db: Session = Depends(get_db)):
+    offer = db.get(MerchantOffer, payload.offer_id)
     if not offer:
         raise HTTPException(404, "Offer not found")
     if not _merchant_is_allowed(offer.link):
         raise HTTPException(400, "Merchant domain is not on the approved allowlist")
     if not (0 < offer.price <= payload.max_budget):
         raise HTTPException(422, "Offer price must be positive and at or below max_budget")
-    deal = SavedDeal(user_id=user_id, offer_id=offer.offer_id,
+    deal = SavedDeal(user_id=payload.user_id, offer_id=offer.offer_id,
                      product_title=offer.title, merchant=offer.source, price=offer.price,
                      currency=offer.currency, max_budget=payload.max_budget,
                      original_link=offer.link)

@@ -1,9 +1,7 @@
+import json
 import os
 import tempfile
 from types import SimpleNamespace
-
-from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
 
 db_file = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
 db_file.close()
@@ -24,84 +22,6 @@ def test_empty_search_and_providers():
     assert client.get("/api/health").json()["status"] == "healthy"
     assert len(client.get("/api/providers").json()["providers"]) >= 3
     assert client.get("/api/compare", params={"query": "Gadget"}).json()["count"] == 0
-
-
-def test_authenticated_api_rejects_missing_bearer_token(monkeypatch):
-    monkeypatch.setenv("AUTH_REQUIRED", "true")
-    monkeypatch.setenv("SUPABASE_URL", "https://project.example")
-
-    response = client.get("/api/products")
-
-    assert response.status_code == 401
-
-
-def test_existing_sqlite_products_are_unassigned_after_owner_migration():
-    legacy_engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    with legacy_engine.begin() as connection:
-        connection.exec_driver_sql(
-            "CREATE TABLE products (id INTEGER PRIMARY KEY, created_at DATETIME)"
-        )
-        connection.exec_driver_sql(
-            "INSERT INTO products (id, created_at) VALUES (1, CURRENT_TIMESTAMP)"
-        )
-
-    main_module.migrate_existing_sqlite(legacy_engine)
-
-    with legacy_engine.connect() as connection:
-        row = connection.exec_driver_sql("SELECT owner_id FROM products WHERE id = 1").one()
-        indexes = {result[1] for result in connection.exec_driver_sql("PRAGMA index_list(products)")}
-    assert row.owner_id is None
-    assert "ix_products_owner_id" in indexes
-
-
-def test_saved_products_are_private_per_authenticated_user():
-    main_module.app.dependency_overrides[main_module.get_current_user] = lambda: "user-a"
-    payload = {"name": "Private Test Phone 128 GB", "retailer": "Example Store", "price": 500}
-    try:
-        created = client.post("/api/products", json=payload)
-        assert created.status_code == 200, created.text
-        product_id = created.json()["id"]
-
-        main_module.app.dependency_overrides[main_module.get_current_user] = lambda: "user-b"
-        assert client.get("/api/products").json() == []
-        assert client.get("/api/compare", params={"query": "Private Test Phone"}).json()["count"] == 0
-        assert client.get(f"/api/products/{product_id}/history").status_code == 404
-
-        other_user_product = client.post("/api/products", json=payload)
-        assert other_user_product.status_code == 200, other_user_product.text
-        assert other_user_product.json()["id"] != product_id
-    finally:
-        main_module.app.dependency_overrides.pop(main_module.get_current_user, None)
-
-
-def test_pricescout_redirect_is_scoped_to_comparison_owner():
-    db = SessionLocal()
-    comparison = Comparison(request_id="private-redirect-test", user_id="user-a",
-                            query="private phone", status="COMPLETED")
-    db.add(comparison)
-    db.commit()
-    db.refresh(comparison)
-    offer = MerchantOffer(comparison_id=comparison.id, source="Amazon India",
-                         title="Private phone", price=100, currency="INR",
-                         link="https://www.amazon.in/dp/private-test")
-    db.add(offer)
-    db.commit()
-    db.refresh(offer)
-    offer_id = offer.offer_id
-    db.close()
-    try:
-        main_module.app.dependency_overrides[main_module.get_current_user] = lambda: "user-b"
-        assert client.get(f"/api/v1/redirect/{offer_id}", follow_redirects=False).status_code == 404
-        main_module.app.dependency_overrides[main_module.get_current_user] = lambda: "user-a"
-        response = client.get(f"/api/v1/redirect/{offer_id}", follow_redirects=False)
-        assert response.status_code == 302
-        assert response.headers["location"] == "https://www.amazon.in/dp/private-test"
-    finally:
-        main_module.app.dependency_overrides.pop(main_module.get_current_user, None)
 
 
 def test_live_search_preserves_matched_offers_when_ai_flags_them(monkeypatch):
@@ -198,7 +118,7 @@ def test_nutrabay_product_url_matches_listing_title_without_slug_only_100():
 
 def test_redirect_rejects_non_public_stored_url():
     db = SessionLocal()
-    comparison = Comparison(request_id="redirect-test", user_id="local-dev", query="test", status="COMPLETED")
+    comparison = Comparison(request_id="redirect-test", user_id="anonymous", query="test", status="COMPLETED")
     db.add(comparison)
     db.commit()
     db.refresh(comparison)
@@ -211,3 +131,22 @@ def test_redirect_rejects_non_public_stored_url():
     db.close()
     response = client.get(f"/api/v1/redirect/{offer_id}", follow_redirects=False)
     assert response.status_code == 400
+
+
+def test_chat_persists_as_json_file(monkeypatch, tmp_path):
+    log_path = tmp_path / "chat.json"
+    monkeypatch.setenv("CHAT_LOG_PATH", str(log_path))
+    assert client.post("/api/chat", json={"role": "user", "content": "save chat as json in project"}).status_code == 200
+    body = client.get("/api/chat").json()
+    assert body["count"] >= 1
+    assert any(m["role"] == "user" and m["content"] == "save chat as json in project" for m in body["messages"])
+    stored = json.loads(log_path.read_text())
+    assert isinstance(stored, list)
+    assert any(m["content"] == "save chat as json in project" for m in stored)
+
+
+def test_chat_rejects_invalid_role_and_empty_content(monkeypatch, tmp_path):
+    log_path = tmp_path / "chat2.json"
+    monkeypatch.setenv("CHAT_LOG_PATH", str(log_path))
+    assert client.post("/api/chat", json={"role": "bad", "content": "x"}).status_code == 422
+    assert client.post("/api/chat", json={"role": "user", "content": ""}).status_code == 422

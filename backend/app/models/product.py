@@ -22,7 +22,6 @@ class Product(Base):
     specifications = Column(Text, nullable=True)
     review_text = Column(Text, nullable=True)
     source_type = Column(String, nullable=False, default="manual")
-    owner_id = Column(String(120), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     snapshots = relationship("PriceSnapshot", back_populates="product", cascade="all, delete-orphan")
 

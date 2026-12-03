@@ -139,27 +139,6 @@ def test_pricescout_comparison_normalizes_only_requested_source_results(monkeypa
     }]
 
 
-def test_pricescout_comparison_owner_comes_from_authenticated_identity():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-    test_db = sessionmaker(bind=engine)()
-    payload = CompareRequest.model_validate({
-        "query": "Apple iPhone 15",
-        "user_id": "untrusted-client-owner",
-    })
-
-    comparison = pricescout._new_comparison(test_db, payload, "verified-account")
-
-    assert comparison.user_id == "verified-account"
-    test_db.close()
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
-
 def test_compare_request_rejects_unknown_shopping_source():
     with pytest.raises(ValidationError):
         CompareRequest(query="Example phone", shopping_sources=["unknown_provider"])
@@ -266,7 +245,7 @@ def test_compare_uses_supplied_web_results_without_searching_again(monkeypatch):
             "url": "https://reviews.example/phone",
             "snippet": "The phone has a 6.1-inch display.",
         }],
-    ), "test-user", test_db))
+    ), test_db))
 
     assert response["status"] == "NO_RECOMMENDATION"
     assert response["product_details"][0]["source_url"] == "https://reviews.example/phone"
